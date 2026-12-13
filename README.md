@@ -67,3 +67,11 @@ RSurvivalStore
 [Подробнее](./plugins/RIzolenta.md) | [Скачать](./plugins/RIzolenta.cs)
 
 ---
+### RSurvivalStoreFerrite
+**Версия:** 3.0.0 | **Автор:** RustInnovate | **Категория:** Бесплатные плагины
+
+RSurvivalStoreFerrite
+
+[Подробнее](./plugins/RSurvivalStoreFerrite.md) | [Скачать](./plugins/RSurvivalStoreFerrite.cs)
+
+---
