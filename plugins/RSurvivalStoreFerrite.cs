@@ -7,6 +7,9 @@ using System.Text;
 using Carbon.Components;
 // CHANGE: Папка данных берётся из Defines.GetDataFolder() (нативный API Carbon)
 using Carbon.Core;
+// CHANGE: Тип Timer ( heartbeat ) берётся из Oxide.Core — паттерн FerriteExample.cs; RequestMethod из Oxide.Core.Libraries — паттерн RCrossChat.cs
+using Oxide.Core;
+using Oxide.Core.Libraries;
 // CHANGE: Типы движка Ferrite (Vector3, Mathf, TextAnchor, Ferrite.Networking.*)
 using Ferrite;
 using Newtonsoft.Json;
@@ -18,7 +21,7 @@ namespace Carbon.Plugins
 {
     // CHANGE: Версия 3.0.0 — плагин собран только под Ferrite Carbon (старый движок не поддерживается)
     // CHANGE: Переименование RSurvivalStore → RSurvivalStoreFerrite: класс, Info, команды (rsurvivalstoreferrite.*), UI-слои, HUD и папка кэша — плагин только для нового движка
-    [Info("RSurvivalStoreFerrite", "RustInnovate", "3.0.0")]
+    [Info("RSurvivalStoreFerrite", "RustInnovate", "3.0.1")]
     [Description(
         "Клиент RSurvivalStoreFerrite с пользовательским интерфейсом на основе изображений, ScrollView и WipeBlock. Для Ferrite Carbon."
     )]
@@ -34,7 +37,8 @@ namespace Carbon.Plugins
         private string _hudIconPngId = "";
         private string _blueprintIconPngId = "";
         // CHANGE: таймер heartbeat хранится, чтобы не плодить повторяющиеся таймеры при повторном OnServerInitialized
-        private Timer _heartbeatTimer;
+        // CHANGE: тип поля — Oxide.Plugins.Timer (обёртка Carbon.Oxide с Destroy() без параметров), а не Oxide.Core.Libraries.Timer из которой timer.Every возвращает экземпляр
+        private Oxide.Plugins.Timer _heartbeatTimer;
         // CHANGE: флаг выгрузки — корутина загрузки картинок не должна трогать плагин после Unload
         private bool _isUnloaded;
 
