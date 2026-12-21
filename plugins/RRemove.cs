@@ -8,6 +8,8 @@ using System.Linq;
 using System.Text;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
+// CHANGE: Типы движка Ferrite: Color/GameObject и др. переехали из UnityEngine в Ferrite
+using Ferrite;
 using Oxide.Core;
 using Oxide.Core.Plugins;
 using Oxide.Game.Rust.Cui;
@@ -17,7 +19,7 @@ using UnityEngine;
 
 namespace Oxide.Plugins
 {
-        [Info("RRemove", "RustInnovate", "2.1.0")]
+        [Info("RRemove", "RustInnovate", "2.0.2")]
     [Description("Режимное удаление построек и предметов с возвратом ресурсов и GUI-индикатором")]
     public sealed class RRemove : RustPlugin
     {
@@ -599,7 +601,7 @@ namespace Oxide.Plugins
             public ulong Skin;
 
             // CHANGE: 1.6.0 — выбранный в цветовом меню индекс цвета палитры (1-основной,
-            // CHANGE: 0 — случайный цвет, ванильная семантика GetStartingDetailColour(0)).
+            // CHANGE: 0 — случайный цвет, ванильная семантика GetStartingDetailColor(0)).
             public uint Colour;
 
             // CHANGE: 1.7.0 — подрежим «апгрейд всего здания»: удар киянкой по блоку
@@ -631,7 +633,7 @@ namespace Oxide.Plugins
 
         // CHANGE: 1.6.0 — реестр палитр скинов с поддержкой цвета (колесо баллончика):
         // CHANGE: ключ — Steam item definition ID скина, значение — цвета палитры
-        // CHANGE (EntityColorSwapLookup.ColorDataset игровых данных, индекс i = ID i + 1).
+        // CHANGE (ConstructionSkin_CustomDetail.ColourLookup.AllColours игровых данных).
         private readonly Dictionary<ulong, Color[]> colourPalettes = new();
 
         // CHANGE: 1.6.0 — выбранный игроком цвет палитры на каждый тип апгрейда (ключ — userID,
@@ -672,13 +674,18 @@ namespace Oxide.Plugins
             public bool FallbackToast;
         }
 
-        // CHANGE: Игровой скин постройки: Steam ID и alwaysUnlock для проверки прав;
-        // CHANGE имя используется для локализации и консольного списка.
+        // CHANGE: Игровой скин постройки: BuildingGrade.skin — это Steam item definition ID
+        // CHANGE: (владение проверяется по Steam-инвентарю игрока), alwaysUnlock — ванильный
+        // CHANGE: обход проверки владения, EnglishName — английское имя из upgradeMenu.
         private sealed class SkinInfo
         {
             public ulong SkinId;
             public bool AlwaysUnlock;
             public string EnglishName = string.Empty;
+
+            // CHANGE: поле SupportsColourChange удалено: ванильный флаг
+            // CHANGE BuildingGrade.supportsColourChange исключён из игровых данных;
+            // CHANGE факт палитры определяет только BuildColourPaletteRegistry.
         }
 
         // CHANGE: Кэш ссылок на плагины рейд/комбат-блока; ищутся лениво (плагины могут грузиться позже нас).
@@ -1636,7 +1643,7 @@ namespace Oxide.Plugins
                     configData.Gui.Pie.CloseIcon,
                     disabled: false);
 
-                // CHANGE: Цвет 0 — ванильная семантика «случайный» (GetStartingDetailColour(0)).
+                // CHANGE: Цвет 0 — ванильная семантика «случайный» (GetStartingDetailColor(0)).
                 if (configData.Skins.ShowRandomColour)
                     AddPieOption(
                         pie,
@@ -1776,6 +1783,12 @@ namespace Oxide.Plugins
                 state.Skin = 0UL;
                 Toast(player, Msg(player, "SkinFallback"));
             }
+            // CHANGE: No-op учитывает скин и цвет: полное совпадение (марка + скин + цвет)
+            // CHANGE — единственный no-op; перескин и перекраска той же марки — легитимные
+            // CHANGE действия (ваниль считает их дешевле — 20% стоимости, см.
+            // CHANGE ConstructionGrade.UpdateCosts), случайный цвет (0) перекрашивает блок.
+            // CHANGE: 1.7.0 — предикат вынесен в IsUpgradeNoop и переиспользуется
+            // CHANGE массовым апгрейдом всего здания.
             if (IsUpgradeNoop(block, grade, state.Skin, state.Colour, colourPalettes.ContainsKey(state.Skin)))
                 return;
             if (!player.CanBuild())
@@ -1839,19 +1852,37 @@ namespace Oxide.Plugins
                 block.PayForUpgrade(skinGrade, player);
             }
             // CHANGE: ChangeGradeAndSkin сам восстанавливает прочность (SetHealthToMax внутри ChangeGrade).
-            // CHANGE: Новый API ChangeGradeAndSkin цвет не принимает: выбранный ID (0 — случайный)
-            // CHANGE применяется через SetColorId; ID всегда валиден (1..count), 0 блоку не оставляем.
+            // CHANGE: 1.6.0 — цвет палитры передаётся в ванильный механизм: ChangeGradeAndSkin
+            // CHANGE прогоняет его через GetStartingDetailColor (0 — случайный цвет палитры).
+            // CHANGE: Цвет передаётся ТОЛЬКО для скинов с палитрой: у прочих скинов
+            // CHANGE: currentSkin == null и вызов GetStartingDetailColor падал бы NRE.
+            // CHANGE: 1.7.0 — цвет палитры привязан к ФАКТИЧЕСКИ применённому скину блока
+            // CHANGE (skinGrade.gradeBase.skin), а не к выбранному: при откате пары (тип, скин)
+            // CHANGE на стандартный скин currentSkin == null, и передача цвета дала бы NRE в
+            // CHANGE GetStartingDetailColor (см. выше: цвет только для скинов с палитрой).
+            // CHANGE: API обновления сервера: параметр color: uint? заменён на
+            // CHANGE colorPreferenceFrom: BasePlayer — ваниль сам резолвит предпочтительный
+            // CHANGE индекс игрока (GetPreferredColorId → clientConVar). Цвет игрока в палитре
+            // CHANGE (1-based индекс, 0 — случайный) передаётся следом через SetColorId:
+            // CHANGE ChangeGradeAndSkin ставит colorId из предпочтения игрока, затем мы
+            // CHANGE перезаписываем его выбранным индексом (0 пропускаем — ваниль уже
+            // CHANGE положила случайный цвет). Сложность: O(1).
             var paletteColour = skinGrade.gradeBase.skin != 0UL
-                && colourPalettes.TryGetValue(skinGrade.gradeBase.skin, out var palette)
-                ? ResolvePaletteColour(state.Colour, palette.Length)
+                && colourPalettes.ContainsKey(skinGrade.gradeBase.skin)
+                ? state.Colour
                 : (uint?)null;
             block.ChangeGradeAndSkin(
                 skinGrade.gradeBase.type,
                 skinGrade.gradeBase.skin,
-                true,
-                true);
-            if (paletteColour.HasValue)
-                block.SetColorId(paletteColour.Value);
+                playEffect: true,
+                updateSkin: true,
+                colorPreferenceFrom: player);
+            if (paletteColour is { } colourId && colourId != 0u)
+            {
+                // CHANGE: SetColorId шлёт SendNetworkUpdateImmediate + RefreshSkin —
+                // CHANGE сетевая рассылка цвета сохранена (эквивалент старого color:).
+                block.SetColorId(colourId);
+            }
 
             // CHANGE: Успешный апгрейд продлевает режим: таймер сбрасывается и сразу перерисовывается.
             state.ExpiresAt = Time.realtimeSinceStartup + Mathf.Max(1f, configData.Upgrade.UpgradeModeDuration);
@@ -2012,43 +2043,18 @@ namespace Oxide.Plugins
             };
 
         /// <summary>
-        /// No-op предикат апгрейда: блок уже имеет целевую марку, скин и конкретный цвет палитры.
-        /// Инварианты: случайный цвет (0) всегда считается действием; конкретный цвет сравнивается
-        /// с текущим только при том же скине, поскольку colorId относится к текущей палитре.
+        /// No-op предикат апгрейда: блок уже имеет целевую марку, скин и цвет.
+        /// Инварианты: скин 0, скин без палитры или случайный цвет (0) перекраску считают
+        /// действием (совпадает с семантикой одиночного апгрейда: перескин/перекраска
+        /// той же марки — легитимные операции, ваниль оценивает их дешевле — 20%).
         /// Сложность: O(1).
         /// </summary>
         private static bool IsUpgradeNoop(
             BuildingBlock block, BuildingGrade.Enum grade, ulong skin, uint colour, bool skinHasPalette)
         {
-            // CHANGE: Новый скин может переиспользовать тот же numeric colorId с иной палитрой.
-            var colourNoop = skin == 0UL || !skinHasPalette || (colour != 0u && block.skinID == skin && block.colorId == colour);
+            // CHANGE: API обновления сервера: customColour переименован в colorId (get публичный).
+            var colourNoop = skin == 0UL || !skinHasPalette || colour == 0u || block.colorId == colour;
             return block.grade == grade && block.skinID == skin && colourNoop;
-        }
-
-        /// <summary>
-        /// Преобразует выбранный индекс палитры в допустимый ID BuildingBlock.
-        /// Предусловие: paletteLength &gt; 0; 0 означает случайный цвет, остальные индексы клампятся.
-        /// Сложность: O(1).
-        /// </summary>
-        private static uint ResolvePaletteColour(uint selectedColour, int paletteLength)
-        {
-            // CHANGE: Ванильный GetStartingDetailColor выбирает случайный ID в диапазоне [1; count].
-            if (selectedColour == 0u)
-                return (uint)UnityEngine.Random.Range(1, paletteLength + 1);
-            return (uint)Mathf.Clamp((int)selectedColour, 1, paletteLength);
-        }
-
-        /// <summary>
-        /// Цвет кружка палитры для pie-меню: как в ванильном колесе (radialSelectMenuColor),
-        /// запас — цвет материала. Постусловие: null-запись даёт default (пункт скрыт).
-        /// Сложность: O(1).
-        /// </summary>
-        private static Color PaletteSwatchColor(EntityColorSwapLookup.ColorDataEntry entry)
-        {
-            // CHANGE: Источник — EntityColorSwapLookup.ColorDataEntry (chunk13:31643).
-            if (entry == null)
-                return default;
-            return entry.radialSelectMenuColor != default ? entry.radialSelectMenuColor : entry.materialColor;
         }
 
         /// <summary>
@@ -2058,7 +2064,8 @@ namespace Oxide.Plugins
         /// рейд/комбат-блок); сами блоки апгрейдятся пакетами в ProcessWholeUpgradeJob.
         /// Инварианты: марка понижается ТОЛЬКО при AllowDowngrade (иначе блоки выше целевой
         /// марки пропускаются); откат бесплатен и возвращает процент стоимости текущей
-        /// марки; no-op учитывает марку, скин и цвет палитры; пара (тип, скин) проверяется по данным префаба КАЖДОГО блока (ResolveSkinGrade откатывает
+        /// марки; no-op блоки (совпадение марки/скина/цвета) пропускаются; пара (тип, скин)
+        /// проверяется по данным префаба КАЖДОГО блока (ResolveSkinGrade откатывает
         /// на стандартный скин там, где пара отсутствует).
         /// Предусловия: state — активное состояние режима с WholeBuilding = true.
         /// Постусловие: работа поставлена в wholeUpgradeJobs и обрабатывается пакетами.
@@ -2207,7 +2214,7 @@ namespace Oxide.Plugins
         /// пара (тип, скин) по данным префаба (откат на стандартный скин), владение скином
         /// уже проверено на старте (пары без отката несут выбранный скин), оплата — только
         /// когда задание не бесплатное; цвет палитры привязан к фактическому скину блока
-        /// (NRE-риск GetStartingDetailColour при пустом currentSkin); уничтоженные блоки
+        /// (NRE-риск GetStartingDetailColor при пустом currentSkin); уничтоженные блоки
         /// пропускаются. По исчерпании списка задание завершается итоговыми тостами.
         /// Предусловие: job — активное задание из wholeUpgradeJobs.
         /// Сложность: O(b) времени за вызов, b — размер пакета.
@@ -2257,18 +2264,26 @@ namespace Oxide.Plugins
                     block.PayForUpgrade(skinGrade, player);
                 }
 
-                // CHANGE: ID всегда валиден (1..count): случайный (0) тоже разрешается в конкретный ID.
+                // CHANGE: Цвет только для скинов с палитрой и только если блок реально несёт
+                // CHANGE палитровый скин (после отката на стандартный currentSkin == null и
+                // CHANGE GetStartingDetailColor падал бы NRE — см. UpgradeBlock).
+                // CHANGE: API обновления сервера: color: uint? → colorPreferenceFrom: BasePlayer;
+                // CHANGE выбранный индекс цвета игрока применяется следом через SetColorId
+                // CHANGE (0 — случайный, оставляем ванильный выбор из предпочтения игрока).
                 var paletteColour = skinGrade.gradeBase.skin != 0UL
-                    && colourPalettes.TryGetValue(skinGrade.gradeBase.skin, out var palette)
-                    ? ResolvePaletteColour(job.Colour, palette.Length)
+                    && colourPalettes.ContainsKey(skinGrade.gradeBase.skin)
+                    ? job.Colour
                     : (uint?)null;
                 block.ChangeGradeAndSkin(
                     skinGrade.gradeBase.type,
                     skinGrade.gradeBase.skin,
                     job.PlayEffect,
-                    true);
-                if (paletteColour.HasValue)
-                    block.SetColorId(paletteColour.Value);
+                    updateSkin: true,
+                    colorPreferenceFrom: player);
+                if (paletteColour is { } colourId && colourId != 0u)
+                {
+                    block.SetColorId(colourId);
+                }
                 job.Upgraded++;
             }
 
@@ -2752,7 +2767,12 @@ namespace Oxide.Plugins
             foreach (var constructionGrade in PrefabAttribute.server.FindAll<ConstructionGrade>(SkinListPrefabId))
             {
                 var gradeBase = constructionGrade?.gradeBase;
-                // CHANGE: Фильтр enabledInStandalone намеренно не применяется — доступ определяется DLC/alwaysUnlock.
+                // CHANGE: 1.5.0 — фильтр enabledInStandalone убран: флаг существует только для
+                // CHANGE: админской консольной команды (Admin.ApplySkinInternal, chunk25:17707),
+                // CHANGE: а ванильная проверка игрока в DoUpgradeToGrade (chunk5:14757) его не
+                // CHANGE: читает. Сезонные скины (пряничный — только на Рождество, отдельным DLC
+                // CHANGE: не продаётся) теперь видны в меню круглый год; доступ по-прежнему
+                // CHANGE: решает проверка владения Steam-предметом / alwaysUnlock / FreeSkinPermission.
                 if (gradeBase == null || gradeBase.skin == 0UL)
                     continue;
                 if (!gameSkinRegistry.TryGetValue(gradeBase.type, out var list))
@@ -2769,6 +2789,9 @@ namespace Oxide.Plugins
                     SkinId = gradeBase.skin,
                     AlwaysUnlock = gradeBase.alwaysUnlock,
                     EnglishName = englishName,
+                    // CHANGE: API обновления сервера: флаг BuildingGrade.supportsColourChange удалён
+                    // CHANGE из игровых данных — факт палитры определяет только реестр
+                    // CHANGE BuildColourPaletteRegistry (ConstructionSkin_CustomDetail на префабе скина).
                 });
                 skinNamesById[gradeBase.skin] = englishName;
             }
@@ -2777,11 +2800,17 @@ namespace Oxide.Plugins
         }
 
         /// <summary>
-        /// Строит реестр палитр из ConstructionSkin_CustomDetail префабов скинов.
-        /// Инварианты: записываются только скины с непустой палитрой, уникальные по skin ID.
+        /// Строит реестр палитр скинов с поддержкой цвета (колесо баллончика, 1.6.0):
+        /// перебирает ConstructionGrade канонического списка скинов (SkinListPrefabId — тот же
+        /// источник, что у BuildSkinRegistry), для каждого со скином (skin != 0) достаёт палитру
+        /// ConstructionSkin_CustomDetail.colorDataset.colorDataEntries (EntityColorSwapLookup)
+        /// из префаба варианта скина (ConstructionGrade.skinObject): поле materialColor каждой
+        /// записи — цвет кружка палитры; индекс записи+1 — цветовой ID (0 — случайный).
+        /// Палитра живет на варианте скина — одна на скин, поэтому ключом служит Steam item
+        /// definition ID скина.
         /// Предусловие: вызывается после загрузки игровых данных (OnServerInitialized).
         /// Постусловие: colourPalettes содержит только скины с непустой палитрой.
-        /// Сложность: O(g), g — число скинов в префабе-источнике.
+        /// Сложность: O(g), g — грейды списка скинов; выполняется один раз при старте.
         /// </summary>
         private void BuildColourPaletteRegistry()
         {
@@ -2805,17 +2834,19 @@ namespace Oxide.Plugins
                     continue;
 
                 // CHANGE: Prefab варианта скина доступен и на сервере: именно через
-                // skinObject.Get() сервер инстанцирует скин в ChangeSkin (chunk5:14953).
+                // skinObject.Get() сервер инстанцирует скин в ChangeSkin.
+                // CHANGE: API обновления сервера: supportsColourChange удалён — скин считается
+                // CHANGE палитровым, если на его префабе есть ConstructionSkin_CustomDetail
+                // CHANGE с непустым colorDataset (эквивалент старого двойного фильтра).
                 var detail = skinObject.Get()
                     ?.GetComponentInChildren<ConstructionSkin_CustomDetail>(true);
-                // CHANGE: Палитра — EntityColorSwapLookup.ColorDataset: ID цвета 1..count,
-                // CHANGE запись colorDataEntries[id - 1]; индекс массива i соответствует ID i + 1.
-                var dataset = detail?.colorDataset;
-                if (dataset == null || dataset.count == 0)
+                var entries = detail?.colorDataset?.colorDataEntries;
+                if (entries == null || entries.Length == 0)
                     continue;
-                colourPalettes[gradeBase.skin] = dataset.colorDataEntries
-                    .Select(PaletteSwatchColor)
-                    .ToArray();
+                var colours = new Color[entries.Length];
+                for (var i = 0; i < entries.Length; i++)
+                    colours[i] = entries[i]?.materialColor ?? default;
+                colourPalettes[gradeBase.skin] = colours;
             }
             if (colourPalettes.Count == 0)
                 PrintWarning("Скины с палитрой цветов (контейнеры) в игровых данных не найдены.");
